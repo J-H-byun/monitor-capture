@@ -33,6 +33,9 @@
   .msg.err { color:var(--warn); }
   .hide { display:none !important; }
   .geo { font-size:13px; color:var(--sub); text-align:center; margin-top:8px; }
+  input.num { width:100%; font-size:24px; letter-spacing:4px; text-align:center; padding:12px; border:1px solid var(--line);
+              border-radius:8px; margin-top:6px; }
+  .ferr { color:var(--warn); font-size:14px; text-align:center; margin-top:10px; min-height:20px; }
 </style>
 </head>
 <body>
@@ -41,6 +44,19 @@
   <div class="org" id="org"></div>
 
   <div id="vMsg" class="msg">확인 중</div>
+
+  <div id="vBirth" class="hide">
+    <div class="box">
+      <p class="hint">본인 확인을 위해 생년월일 6자리를 입력하십시오. (예: 850315)</p>
+      <input id="iBirth" class="num" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off">
+      <div id="tailRow" class="hide">
+        <p class="hint" style="margin-top:14px">휴대폰 번호 뒷자리 4자리를 입력하십시오.</p>
+        <input id="iTail" class="num" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
+      </div>
+      <button id="bFind">확인</button>
+      <div id="findErr" class="ferr"></div>
+    </div>
+  </div>
 
   <div id="vMain" class="hide">
     <div class="box">
@@ -88,7 +104,7 @@ const ORG_NAME     = "";                              // 예: 기관명 (비워�
 // ============================================================
 
 const $ = id => document.getElementById(id);
-const token = new URLSearchParams(location.search).get("t") || "";
+let token = new URLSearchParams(location.search).get("t") || "";
 const isKakao = /KAKAOTALK/i.test(navigator.userAgent);
 const STEPS = [
   { title: "1단계 · 본인 얼굴 촬영", facing: "user" },
@@ -110,7 +126,7 @@ async function rpc(fn, body) {
   return r.json();
 }
 function show(id) {
-  ["vMsg", "vMain"].forEach(v => $(v).classList.toggle("hide", v !== id));
+  ["vMsg", "vMain", "vBirth"].forEach(v => $(v).classList.toggle("hide", v !== id));
 }
 function message(text, err) {
   stopCam(); closed = true; clearInterval(timerId);
@@ -118,7 +134,36 @@ function message(text, err) {
 }
 function fmt(s) { s = Math.max(0, s); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
 
+// 공통 링크: 생년월일(필요 시 휴대폰 뒷자리)로 본인 점검 건 조회
+function birthForm() {
+  try { $("iBirth").value = localStorage.getItem("mon_birth") || ""; } catch (e) {}
+  show("vBirth");
+  if (isKakao) $("vExt").classList.remove("hide");
+}
+async function find() {
+  const b = $("iBirth").value.replace(/\D/g, ""), t = $("iTail").value.replace(/\D/g, "");
+  const tailOn = !$("tailRow").classList.contains("hide");
+  $("findErr").textContent = "";
+  if (b.length !== 6) return $("findErr").textContent = "생년월일 6자리를 입력하십시오.";
+  if (tailOn && t.length !== 4) return $("findErr").textContent = "휴대폰 번호 뒷자리 4자리를 입력하십시오.";
+  $("bFind").disabled = true;
+  let r;
+  try { r = await rpc("monitor_find", { p_birth: b, p_tail: tailOn ? t : null }); }
+  catch (e) { $("bFind").disabled = false; return $("findErr").textContent = "서버에 연결할 수 없습니다. 잠시 후 다시 시도하십시오."; }
+  $("bFind").disabled = false;
+  if (r.status === "multi") { $("tailRow").classList.remove("hide"); $("iTail").focus(); return; }
+  if (r.status !== "ok") return $("findErr").textContent = "현재 촬영 요청 대상이 아닙니다. 수신한 문자의 제출 기한을 확인하십시오.";
+  try { localStorage.setItem("mon_birth", b); } catch (e) {}
+  token = r.token;
+  $("vExt").classList.add("hide");
+  init();
+}
+$("bFind").onclick = find;
+$("iBirth").addEventListener("keydown", e => { if (e.key === "Enter") find(); });
+$("iTail").addEventListener("keydown", e => { if (e.key === "Enter") find(); });
+
 async function init() {
+  if (!token) return birthForm();
   if (!/^[0-9a-f-]{36}$/i.test(token)) return message("유효하지 않은 링크입니다.", true);
   let r;
   try { r = await rpc("monitor_open", { p_token: token }); }
